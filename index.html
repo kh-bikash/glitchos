@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GlitchOS Horizon</title>
+    
+    <!-- External Dependencies -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&family=Fira+Code&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/theme/dracula.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm/css/xterm.css" />
+    <script src="https://cdn.jsdelivr.net/npm/xterm/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit/lib/xterm-addon-fit.js"></script>
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.23.4/full/pyodide.js"></script>
+
+    <style>
+        :root {
+            --bg: #09090b;
+            --glass: rgba(20, 20, 30, 0.4);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --accent: #00d2ff;
+        }
+
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            font-family: 'Outfit', sans-serif;
+            background: var(--bg); color: white; user-select: none;
+        }
+
+        /* Ambient Background */
+        .ambient { position: absolute; top:0; left:0; width: 100vw; height: 100vh; z-index: 0; overflow: hidden; pointer-events: none; }
+        .orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.6; animation: float 15s infinite alternate ease-in-out; }
+        .orb:nth-child(1) { width: 50vw; height: 50vw; background: #ff007f; top: -10%; left: -10%; }
+        .orb:nth-child(2) { width: 40vw; height: 40vw; background: #00d2ff; bottom: -20%; right: -10%; animation-delay: -5s; }
+        .orb:nth-child(3) { width: 30vw; height: 30vw; background: #6a00ff; top: 30%; left: 30%; animation-delay: -10s; }
+        @keyframes float { 0% { transform: translate(0,0) scale(1); } 100% { transform: translate(100px, -100px) scale(1.1); } }
+
+        /* Core UI Components */
+        .glass-panel { background: var(--glass); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); border: 1px solid var(--glass-border); box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
+        
+        #desktop { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% - 50px); padding: 15px; display: flex; flex-direction: column; gap: 15px; z-index: 1;}
+        .icon { width: 80px; text-align: center; cursor: pointer; padding: 10px; border-radius: 12px; transition: 0.2s; }
+        .icon i { font-size: 35px; margin-bottom: 8px; filter: drop-shadow(0 4px 5px rgba(0,0,0,0.5)); transition: transform 0.2s; }
+        .icon span { font-size: 13px; text-shadow: 0 2px 4px rgba(0,0,0,0.8); }
+        .icon:hover { background: rgba(255,255,255,0.1); }
+        .icon:hover i { transform: scale(1.1); }
+
+        #taskbar { position: absolute; bottom: 0; width: 100%; height: 50px; z-index: 10000; display: flex; align-items: center; padding: 0 15px; }
+        .start-btn { font-size: 20px; cursor: pointer; padding: 10px; border-radius: 8px; color: var(--accent); transition: 0.2s; }
+        .start-btn:hover { background: rgba(255,255,255,0.1); box-shadow: 0 0 15px rgba(0, 210, 255, 0.4);}
+        #tb-apps { flex: 1; display: flex; gap: 5px; margin-left: 15px; }
+        .tb-item { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 5px; cursor: pointer; border-bottom: 2px solid transparent; transition: 0.2s;}
+        .tb-item.active { border-bottom: 2px solid var(--accent); background: rgba(255,255,255,0.1); }
+        .tb-item:hover { background: rgba(255,255,255,0.15); }
+
+        /* Start Menu */
+        #start-menu { position: absolute; bottom: 60px; left: 15px; width: 360px; height: 500px; border-radius: 15px; z-index: 9999; padding: 20px; transition: 0.3s; transform-origin: bottom left; }
+        #start-menu.hidden { opacity: 0; transform: scale(0.95) translateY(20px); pointer-events: none; }
+        .sm-header { display: flex; align-items: center; gap: 15px; padding-bottom: 15px; border-bottom: 1px solid var(--glass-border); margin-bottom: 15px; }
+        .sm-header img { width: 45px; border-radius: 50%; }
+        .sm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .sm-app { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 15px 5px; cursor: pointer; border-radius: 10px; transition: 0.2s; }
+        .sm-app:hover { background: rgba(255,255,255,0.1); transform: translateY(-3px);}
+        .sm-app i { font-size: 28px; }
+
+        /* Window System */
+        .window { position: absolute; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; opacity: 0; transform: scale(0.95); transition: opacity 0.2s, transform 0.2s; }
+        .window.show { opacity: 1; transform: scale(1); }
+        .win-title { height: 35px; display: flex; justify-content: space-between; align-items: center; padding: 0 15px; background: rgba(0,0,0,0.5); cursor: grab; font-size: 13px; font-weight: 600; letter-spacing: 0.5px; }
+        .win-title:active { cursor: grabbing; }
+        .win-controls button { background: none; border: none; color: white; width: 20px; height: 20px; border-radius: 50%; cursor: pointer; display: inline-flex; justify-content: center; align-items: center; font-size: 12px; margin-left: 5px; opacity: 0.7;}
+        .win-controls button:hover { opacity: 1; background: rgba(255,255,255,0.2); }
+        .win-controls .close:hover { background: #ff4757; }
+        .win-body { flex: 1; position: relative; background: rgba(10,10,15,0.8); overflow: hidden; display: flex; }
+
+        /* Scrollbars */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 3px; }
+
+        /* App Specific Styles */
+        .app-container { width: 100%; height: 100%; display: flex; flex-direction: column; }
+        .files-sidebar { width: 200px; background: rgba(0,0,0,0.3); border-right: 1px solid var(--glass-border); padding: 10px; overflow-y: auto;}
+        .files-main { flex: 1; padding: 20px; overflow-y: auto; font-family: 'Fira Code', monospace; font-size: 14px; white-space: pre-wrap; color: #a4b0be; }
+        .file-item { padding: 8px 10px; margin-bottom: 5px; cursor: pointer; border-radius: 5px; font-size: 13px; display: flex; align-items: center; gap: 8px; transition: 0.2s;}
+        .file-item:hover { background: rgba(255,255,255,0.1); }
+        
+        .code-toolbar { height: 40px; background: rgba(0,0,0,0.4); display: flex; align-items: center; padding: 0 10px; gap: 10px; }
+        .btn { background: var(--accent); color: black; border: none; padding: 5px 15px; border-radius: 5px; cursor: pointer; font-weight: 600; font-family: inherit;}
+        .btn:hover { filter: brightness(1.2); }
+        
+        canvas.paint { background: white; cursor: crosshair; touch-action: none; }
+        .paint-toolbar { height: 50px; background: #2f3542; display: flex; align-items: center; padding: 0 15px; gap: 15px; }
+        
+        .video-studio { display: flex; flex-direction: column; height: 100%; padding: 20px; gap: 15px; }
+        .video-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; background: rgba(0,0,0,0.4); padding: 15px; border-radius: 10px;}
+        input[type="range"] { width: 100%; cursor: pointer; accent-color: var(--accent); }
+    </style>
+</head>
+<body>
+
+<div class="ambient"><div class="orb"></div><div class="orb"></div><div class="orb"></div></div>
+
+<div id="desktop"></div>
+
+<div id="start-menu" class="glass-panel hidden">
+    <div class="sm-header">
+        <img src="https://ui-avatars.com/api/?name=Admin&background=00d2ff&color=fff&size=128" alt="User">
+        <div>
+            <div style="font-weight: 600;">System Administrator</div>
+            <div style="font-size: 12px; color: #a4b0be;">GlitchOS Local Node</div>
+        </div>
+    </div>
+    <div class="sm-grid" id="sm-apps"></div>
+</div>
+
+<div id="taskbar" class="glass-panel">
+    <div class="start-btn" onclick="document.getElementById('start-menu').classList.toggle('hidden')"><i class="fa-brands fa-windows"></i></div>
+    <div id="tb-apps"></div>
+    <div style="margin-left:auto; display:flex; gap:15px; font-size: 14px; align-items:center;">
+        <i class="fa-solid fa-wifi"></i> <i class="fa-solid fa-volume-high"></i>
+        <span id="clock" style="font-weight: 600; font-size: 13px;"></span>
+    </div>
+</div>
+
+<script>
+// --- VIRTUAL FILE SYSTEM ---
+const VFS = {
+    "system.log": "GlitchOS Kernel v1.0 loaded.\nModules initialized.\nUser logged in.",
+    "hello.py": "def fib(n):\n    if n <= 1: return n\n    return fib(n-1) + fib(n-2)\n\nprint('Fibonacci of 10 is:', fib(10))\nprint('---')\nprint('Hello from Pyodide inside GlitchOS!')",
+    "notes.txt": "Todo list:\n1. Create an awesome OS\n2. Add Python support\n3. Enjoy the glassmorphism",
+    "index.html": "<h1>Hello Web</h1>\n<p>Edit this in the Code Editor!</p>"
+};
+
+// --- APP REGISTRY ---
+const APPS = {
+    files: { title: 'File Explorer', icon: 'fa-solid fa-folder-open', color: '#ffb142', w: 600, h: 400, run: runFiles },
+    code:  { title: 'Code Studio', icon: 'fa-solid fa-code', color: '#1e90ff', w: 700, h: 500, run: runCode },
+    term:  { title: 'Terminal', icon: 'fa-solid fa-terminal', color: '#2ed573', w: 650, h: 400, run: runTerm },
+    video: { title: 'VFX Studio', icon: 'fa-solid fa-film', color: '#a29bfe', w: 600, h: 550, run: runVideo },
+    paint: { title: 'Digital Art', icon: 'fa-solid fa-palette', color: '#ff4757', w: 600, h: 500, run: runPaint },
+    game:  { title: 'Cyber Snake', icon: 'fa-solid fa-gamepad', color: '#00d2ff', w: 400, h: 450, run: runGame }
+};
+
+// --- CORE SYSTEM & WINDOW MANAGER ---
+let windows = {};
+let zIndex = 100;
+let pyodide = null;
+
+function updateClock() { document.getElementById('clock').innerText = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
+setInterval(updateClock, 1000); updateClock();
+
+const dt = document.getElementById('desktop');
+const sm = document.getElementById('sm-apps');
+const tb = document.getElementById('tb-apps');
+
+// Populate Desktop and Start Menu
+Object.entries(APPS).forEach(([id, app]) => {
+    dt.innerHTML += `<div class="icon" ondblclick="openApp('${id}')"><i class="${app.icon}" style="color:${app.color}"></i><br><span>${app.title}</span></div>`;
+    sm.innerHTML += `<div class="sm-app" onclick="openApp('${id}'); document.getElementById('start-menu').classList.add('hidden')"><i class="${app.icon}" style="color:${app.color}"></i><span>${app.title}</span></div>`;
+});
+
+function openApp(id) {
+    if(windows[id]) { bringToFront(id); return; }
+    const app = APPS[id];
+    const offset = Object.keys(windows).length * 30;
+    
+    const win = document.createElement('div');
+    win.className = 'window glass-panel';
+    win.id = `win-${id}`;
+    win.style.width = app.w + 'px';
+    win.style.height = app.h + 'px';
+    win.style.left = (80 + offset) + 'px';
+    win.style.top = (50 + offset) + 'px';
+    win.style.zIndex = ++zIndex;
+
+    win.innerHTML = `
+        <div class="win-title" id="title-${id}">
+            <span><i class="${app.icon}" style="color:${app.color}; margin-right:8px;"></i>${app.title}</span>
+            <div class="win-controls">
+                <button onclick="closeApp('${id}')" class="close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+        </div>
+        <div class="win-body" id="body-${id}"></div>
+    `;
+    
+    document.body.appendChild(win);
+    windows[id] = win;
+    
+    // Taskbar icon
+    const tbi = document.createElement('div');
+    tbi.className = 'tb-item active';
+    tbi.id = `tb-${id}`;
+    tbi.innerHTML = `<i class="${app.icon}" style="color:${app.color}; font-size:20px;"></i>`;
+    tbi.onclick = () => bringToFront(id);
+    tb.appendChild(tbi);
+
+    makeDraggable(win, document.getElementById(`title-${id}`));
+    win.onmousedown = () => bringToFront(id);
+    
+    setTimeout(() => win.classList.add('show'), 10);
+    app.run(document.getElementById(`body-${id}`), id);
+}
+
+function closeApp(id) {
+    const win = windows[id];
+    win.classList.remove('show');
+    setTimeout(() => {
+        win.remove();
+        document.getElementById(`tb-${id}`).remove();
+        delete windows[id];
+    }, 200);
+}
+
+function bringToFront(id) {
+    windows[id].style.zIndex = ++zIndex;
+    document.querySelectorAll('.tb-item').forEach(e => e.classList.remove('active'));
+    document.getElementById(`tb-${id}`).classList.add('active');
+}
+
+function makeDraggable(el, header) {
+    let pos1=0, pos2=0, pos3=0, pos4=0;
+    header.onmousedown = dragMouseDown;
+    function dragMouseDown(e) {
+        if(e.target.tagName==='BUTTON' || e.target.closest('.win-controls')) return;
+        e.preventDefault();
+        pos3 = e.clientX; pos4 = e.clientY;
+        document.onmouseup = closeDragElement;
+        document.onmousemove = elementDrag;
+    }
+    function elementDrag(e) {
+        e.preventDefault();
+        pos1 = pos3 - e.clientX; pos2 = pos4 - e.clientY;
+        pos3 = e.clientX; pos4 = e.clientY;
+        el.style.top = (el.offsetTop - pos2) + "px";
+        el.style.left = (el.offsetLeft - pos1) + "px";
+    }
+    function closeDragElement() { document.onmouseup = null; document.onmousemove = null; }
+}
+
+// --- APP IMPLEMENTATIONS ---
+
+// 1. File Explorer
+function runFiles(container) {
+    container.innerHTML = `
+        <div class="app-container" style="flex-direction:row;">
+            <div class="files-sidebar" id="f-side"></div>
+            <div class="files-main" id="f-main">Select a file to view raw contents.</div>
+        </div>
+    `;
+    const sb = container.querySelector('#f-side');
+    const main = container.querySelector('#f-main');
+    
+    function renderFiles() {
+        sb.innerHTML = '';
+        Object.keys(VFS).forEach(file => {
+            const ext = file.split('.').pop();
+            const icon = ext === 'py'?'fa-python':ext==='html'?'fa-html5':'fa-file-lines';
+            const color = ext === 'py'?'#fbc531':ext==='html'?'#e15f41':'#a4b0be';
+            const item = document.createElement('div');
+            item.className = 'file-item';
+            item.innerHTML = `<i class="fa-brands ${icon} fa-solid" style="color:${color}"></i> ${file}`;
+            item.onclick = () => { main.innerText = VFS[file]; };
+            sb.appendChild(item);
+        });
+    }
+    renderFiles();
+    // Expose for updates
+    window.updateFiles = renderFiles;
+}
+
+// 2. Code Studio
+function runCode(container) {
+    container.innerHTML = `
+        <div class="app-container">
+            <div class="code-toolbar">
+                <select id="code-file" style="background:#2f3542; color:white; border:none; padding:5px; border-radius:4px; outline:none; cursor:pointer; font-family:inherit;">
+                </select>
+                <button class="btn" id="code-save"><i class="fa-solid fa-floppy-disk"></i> Save to VFS</button>
+            </div>
+            <div style="flex:1" id="editor-wrap"></div>
+        </div>
+    `;
+    
+    const sel = container.querySelector('#code-file');
+    Object.keys(VFS).forEach(f => sel.innerHTML += `<option value="${f}">${f}</option>`);
+    
+    const editor = CodeMirror(container.querySelector('#editor-wrap'), {
+        value: VFS[sel.value] || '',
+        theme: 'dracula', lineNumbers: true, mode: 'javascript'
+    });
+    // Fix CM sizing in flexbox
+    setTimeout(() => editor.refresh(), 100);
+
+    sel.onchange = () => editor.setValue(VFS[sel.value]);
+    container.querySelector('#code-save').onclick = () => {
+        VFS[sel.value] = editor.getValue();
+        if(window.updateFiles) window.updateFiles();
+        let b = container.querySelector('#code-save');
+        b.innerHTML = '<i class="fa-solid fa-check"></i> Saved';
+        setTimeout(() => b.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save to VFS', 1500);
+    };
+}
+
+// 3. Terminal (Bash & Pyodide)
+async function runTerm(container) {
+    const term = new Terminal({ theme: { background: '#0a0a0f', foreground: '#2ed573' }, fontFamily: 'Fira Code', cursorBlink: true });
+    const fitAddon = new FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(container);
+    fitAddon.fit();
+    
+    term.writeln('GlitchOS Virtual Terminal v1.0.0');
+    term.writeln('Type "help" for commands. Type "python [file]" to execute Python.');
+    term.write('\\r\\n$ ');
+
+    let input = '';
+    
+    if(!pyodide) {
+        term.writeln('\\r\\n[SYSTEM] Initializing Pyodide WASM Engine... Please wait.');
+        pyodide = await loadPyodide();
+        term.writeln('\\r\\n[SYSTEM] Python environment ready!');
+        term.write('\\r\\n$ ');
+    }
+
+    term.onKey(async e => {
+        const ev = e.domEvent;
+        const printable = !ev.altKey && !ev.ctrlKey && !ev.metaKey;
+        
+        if (ev.keyCode === 13) { // Enter
+            term.write('\\r\\n');
+            const cmd = input.trim().split(' ');
+            
+            if(cmd[0] === 'help') {
+                term.writeln('Available cmds: help, clear, ls, cat <file>, date, python <code/file>');
+            } else if(cmd[0] === 'clear') {
+                term.clear();
+            } else if(cmd[0] === 'ls') {
+                term.writeln(Object.keys(VFS).join('   '));
+            } else if(cmd[0] === 'cat') {
+                const f = cmd[1];
+                if(VFS[f]) term.writeln(VFS[f].replace(/\\n/g, '\\r\\n'));
+                else term.writeln(`cat: ${f}: No such file`);
+            } else if(cmd[0] === 'date') {
+                term.writeln(new Date().toString());
+            } else if(cmd[0] === 'python') {
+                const arg = input.substring(7);
+                let codeToRun = arg;
+                if(VFS[arg]) codeToRun = VFS[arg]; // If it's a file name, run the file
+                
+                if(!codeToRun) term.writeln('Usage: python print("hi") OR python hello.py');
+                else {
+                    try {
+                        // Redirect stdout to xterm
+                        pyodide.setStdout({ batched: (str) => term.writeln(str) });
+                        await pyodide.runPythonAsync(codeToRun);
+                    } catch (err) {
+                        term.writeln(`\x1b[31m${err.message}\x1b[0m`);
+                    }
+                }
+            } else if(cmd[0] !== '') {
+                term.writeln(`Command not found: ${cmd[0]}`);
+            }
+            
+            input = '';
+            term.write('$ ');
+        } else if (ev.keyCode === 8) { // Backspace
+            if (term._core.buffer.x > 2) {
+                term.write('\\b \\b');
+                input = input.slice(0, -1);
+            }
+        } else if (printable) {
+            term.write(e.key);
+            input += e.key;
+        }
+    });
+}
+
+// 4. VFX Studio (Video Editor via CSS Filters)
+function runVideo(container) {
+    container.innerHTML = `
+        <div class="video-studio">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <input type="file" id="vid-upload" accept="video/*" style="font-size:14px;">
+                <button class="btn" style="background:#a29bfe"><i class="fa-solid fa-wand-magic-sparkles"></i> Apply FX</button>
+            </div>
+            <video id="vid-player" controls style="width:100%; border-radius:10px; background:#000; flex:1; object-fit:contain;"></video>
+            <div class="video-controls">
+                <div><label>Brightness</label><input type="range" id="v-bright" min="0" max="200" value="100"></div>
+                <div><label>Contrast</label><input type="range" id="v-contrast" min="0" max="200" value="100"></div>
+                <div><label>Saturation</label><input type="range" id="v-saturate" min="0" max="200" value="100"></div>
+                <div><label>Hue Rotate</label><input type="range" id="v-hue" min="0" max="360" value="0"></div>
+            </div>
+        </div>
+    `;
+    
+    const up = container.querySelector('#vid-upload');
+    const vid = container.querySelector('#vid-player');
+    const inputs = container.querySelectorAll('input[type="range"]');
+    
+    up.onchange = e => {
+        const file = e.target.files[0];
+        if(file) vid.src = URL.createObjectURL(file);
+    };
+    
+    const updateFilters = () => {
+        const b = container.querySelector('#v-bright').value;
+        const c = container.querySelector('#v-contrast').value;
+        const s = container.querySelector('#v-saturate').value;
+        const h = container.querySelector('#v-hue').value;
+        vid.style.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) hue-rotate(${h}deg)`;
+    };
+    
+    inputs.forEach(i => i.oninput = updateFilters);
+}
+
+// 5. Digital Art (Paint)
+function runPaint(container) {
+    container.innerHTML = `
+        <div class="app-container">
+            <div class="paint-toolbar">
+                <input type="color" id="p-color" value="#ff4757" style="cursor:pointer; width:30px; height:30px; border:none; padding:0;">
+                <input type="range" id="p-size" min="1" max="50" value="5" style="width:100px;">
+                <button class="btn" id="p-clear" style="background:#57606f"><i class="fa-solid fa-trash"></i> Clear</button>
+            </div>
+            <div style="flex:1; position:relative; overflow:hidden;" id="cvs-wrap">
+                <canvas class="paint" id="p-cvs"></canvas>
+            </div>
+        </div>
+    `;
+    
+    const wrap = container.querySelector('#cvs-wrap');
+    const cvs = container.querySelector('#p-cvs');
+    const ctx = cvs.getContext('2d');
+    
+    // Size canvas
+    setTimeout(() => {
+        cvs.width = wrap.clientWidth;
+        cvs.height = wrap.clientHeight;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+    }, 10);
+
+    let drawing = false;
+
+    const start = e => { drawing = true; draw(e); };
+    const end = () => { drawing = false; ctx.beginPath(); };
+    const draw = e => {
+        if(!drawing) return;
+        const bounds = cvs.getBoundingClientRect();
+        const x = e.clientX - bounds.left;
+        const y = e.clientY - bounds.top;
+        
+        ctx.lineWidth = container.querySelector('#p-size').value;
+        ctx.strokeStyle = container.querySelector('#p-color').value;
+        
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+    };
+
+    cvs.onmousedown = start;
+    cvs.onmouseup = end;
+    cvs.onmousemove = draw;
+    cvs.onmouseleave = end;
+    
+    container.querySelector('#p-clear').onclick = () => ctx.clearRect(0,0,cvs.width,cvs.height);
+}
+
+// 6. Cyber Snake Game
+function runGame(container) {
+    container.innerHTML = `
+        <div style="width:100%; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#000;">
+            <div style="color:var(--accent); font-weight:bold; margin-bottom:10px; font-family:'Fira Code', monospace;">SCORE: <span id="s-score">0</span></div>
+            <canvas id="s-cvs" width="300" height="300" style="border:2px solid #333; box-shadow: 0 0 20px rgba(0,210,255,0.2);"></canvas>
+            <p style="color:#666; font-size:12px; margin-top:10px;">Click window to focus. Use Arrow Keys.</p>
+        </div>
+    `;
+    
+    const cvs = container.querySelector('#s-cvs');
+    const ctx = cvs.getContext('2d');
+    const scoreEl = container.querySelector('#s-score');
+    
+    const gs = 15; const tc = 20;
+    let px = 10, py = 10, xv = 0, yv = 0, ax = 15, ay = 15;
+    let trail = [], tail = 5, score = 0, loopId;
+
+    function game() {
+        px += xv; py += yv;
+        if(px < 0) px = tc-1; if(px > tc-1) px = 0;
+        if(py < 0) py = tc-1; if(py > tc-1) py = 0;
+
+        ctx.fillStyle = '#0a0a0a';
+        ctx.fillRect(0,0,cvs.width, cvs.height);
+
+        ctx.fillStyle = '#00d2ff';
+        for(let i=0; i<trail.length; i++) {
+            ctx.fillRect(trail[i].x*gs, trail[i].y*gs, gs-2, gs-2);
+            if(trail[i].x === px && trail[i].y === py && tail > 5) tail = 5; // Reset
+        }
+        trail.push({x:px, y:py});
+        while(trail.length > tail) trail.shift();
+
+        if(ax === px && ay === py) {
+            tail++; score += 10; scoreEl.innerText = score;
+            ax = Math.floor(Math.random()*tc);
+            ay = Math.floor(Math.random()*tc);
+        }
+
+        ctx.fillStyle = '#ff4757';
+        ctx.fillRect(ax*gs, ay*gs, gs-2, gs-2);
+    }
+
+    // Isolate controls to window focus to not page scroll
+    container.parentElement.addEventListener('keydown', e => {
+        if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) e.preventDefault();
+        switch(e.key) {
+            case 'ArrowLeft':  if(xv!==1)  {xv=-1; yv=0;} break;
+            case 'ArrowUp':    if(yv!==1)  {xv=0; yv=-1;} break;
+            case 'ArrowRight': if(xv!==-1) {xv=1; yv=0;} break;
+            case 'ArrowDown':  if(yv!==-1) {xv=0; yv=1;} break;
+        }
+    });
+
+    container.parentElement.tabIndex = 0; // Make window focusable
+    loopId = setInterval(game, 100);
+    
+    // Clear interval when closed
+    const observer = new MutationObserver(() => {
+        if(!document.body.contains(container)) clearInterval(loopId);
+    });
+    observer.observe(document.body, {childList: true});
+}
+
+</script>
+</body>
+</html>
